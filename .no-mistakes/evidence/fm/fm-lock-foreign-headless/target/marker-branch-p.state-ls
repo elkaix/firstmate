@@ -1,0 +1,12 @@
+.host-mirror.jsonl
+.inactive-outcome-reconcile
+.lock
+.lock-session
+.session-start-agents-baseline
+.session-start-complete
+.startup-network.report
+.startup-network.status
+.startup-network.timings
+.trace-context-effective
+home-summary.json
+terminal-outcomes

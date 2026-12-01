@@ -1,0 +1,34 @@
+=== foreign-p
+before: lock=absent
+claude rc=1
+after exit: lock=absent; supervision procs=0
+=== foreign-piped
+before: lock=absent
+[SessionStart] pre lock=absent cmd=/bin/sh
+[SessionStart] post rc=0 lock=absent
+[UserPromptSubmit] pre lock=absent cmd=/bin/sh
+[UserPromptSubmit] post rc=0 lock=absent
+[StopFailure] pre lock=absent cmd=/bin/sh
+claude rc=1
+after exit: lock=absent; supervision procs=0
+=== foreign-p-stale-lock
+before: lock=999999
+[SessionStart] pre lock=absent cmd=/bin/sh
+[SessionStart] post rc=0 lock=absent
+[UserPromptSubmit] pre lock=absent cmd=/bin/sh
+[UserPromptSubmit] post rc=0 lock=absent
+[StopFailure] pre lock=absent cmd=/bin/sh
+claude rc=1
+after exit: lock=999999; supervision procs=0
+=== marker-branch-p
+before: lock=absent
+[SessionStart] pre lock=absent cmd=/bin/sh
+[SessionStart] post rc=0 lock=absent
+[UserPromptSubmit] pre lock=absent cmd=/bin/sh
+[UserPromptSubmit] post rc=0 lock=absent
+[StopFailure] pre lock=absent cmd=/bin/sh
+claude rc=1
+after exit: lock=31735; supervision procs=0
+HOME_DIR=/var/folders/fs/brn3wr_x4ns2km1cq1ph9zb80000gn/T//fm-probe.KkEKQy/home
+[SessionStart] pre lock=absent cmd=/bin/sh
+[SessionStart] post rc=0 lock=absent

@@ -1,0 +1,3 @@
+before interactive: lock=absent
+after interactive SessionStart: lock=99396
+pane pid=99396; claude pid(s)=9503 9505 9527  pane process: 99396 claude

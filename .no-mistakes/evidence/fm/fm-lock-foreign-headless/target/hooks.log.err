@@ -1,0 +1,6 @@
+=== foreign-p
+=== foreign-piped
+fm-sessionstart-run: staying inert for non-interactive Claude print-mode session (env)
+=== foreign-p-stale-lock
+fm-sessionstart-run: staying inert for non-interactive Claude print-mode session (argv)
+=== marker-branch-p
