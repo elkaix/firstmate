@@ -686,16 +686,18 @@ fm_session_start_endpoint_read() {  # <backend> <target> [expected-label]
 
 # fm_session_start_endpoint_read_async <dir> <slot> <backend> <target> <label>:
 # start one endpoint read in the background, leaving its stdout in
-# <dir>/<slot>.out and its exit status in <dir>/<slot>.rc. A read whose
-# background shell dies before writing the status leaves no .rc, which the
-# reader treats as a died read. Waits only on its own pids, never a bare
-# `wait`, so no other child of this digest is ever waited on here.
+# <dir>/<slot>.out, its stderr in <dir>/<slot>.err, and its exit status in
+# <dir>/<slot>.rc, so the printing pass replays both streams under their own
+# task. A read whose background shell dies before writing the status leaves no
+# .rc, which the reader treats as a died read. Waits only on its own pids, never
+# a bare `wait`, so no other child of this digest is ever waited on here.
 ENDPOINT_PIDS=()
 fm_session_start_endpoint_read_async() {  # <dir> <slot> <backend> <target> <label>
   local dir=$1 slot=$2 backend=$3 target=$4 label=$5
   (
     rc=0
-    fm_session_start_endpoint_read "$backend" "$target" "$label" > "$dir/$slot.out" || rc=$?
+    fm_session_start_endpoint_read "$backend" "$target" "$label" \
+      > "$dir/$slot.out" 2> "$dir/$slot.err" || rc=$?
     printf '%s\n' "$rc" > "$dir/$slot.rc"
   ) &
   ENDPOINT_PIDS+=("$!")
@@ -1106,6 +1108,7 @@ while [ "$slot" -lt "${#META_FILES[@]}" ]; do
     endpoint_rc=0
     if [ -n "$ENDPOINT_DIR" ]; then
       [ ! -s "$ENDPOINT_DIR/$slot.out" ] || cat "$ENDPOINT_DIR/$slot.out"
+      [ ! -s "$ENDPOINT_DIR/$slot.err" ] || cat "$ENDPOINT_DIR/$slot.err" >&2
       # A missing or unreadable status means the read's own shell died before
       # it could record one: the same "read died" verdict as a signal death.
       endpoint_rc=

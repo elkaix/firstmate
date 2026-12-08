@@ -1695,6 +1695,88 @@ EOF
   pass "FM_SESSION_START_ENDPOINT_JOBS caps how many endpoint reads run at once"
 }
 
+# make_fake_herdr_ps_kill <fakebin> <live-pane> <kill-pane> <mode>: like
+# make_fake_herdr_deadly_read, but walks the probe's ancestry with /bin/ps, so it
+# runs on hosts without /proc. `pane get <kill-pane>` KILLs one ancestor and
+# then exits 0:
+#   read-shell  - the topmost shell running the endpoint read's
+#                 fm_backend_target_exists script, so the bounded read itself
+#                 dies and its runner reports a signal death;
+#   read-slot   - the digest's background shell that owns the read's result
+#                 slot, so it dies before it can record any exit status.
+make_fake_herdr_ps_kill() {
+  local fakebin=$1 live=$2 killpane=$3 mode=$4
+  cat > "$fakebin/herdr" <<SH
+#!/usr/bin/env bash
+set -u
+if [ "\${1:-}" = pane ] && [ "\${2:-}" = get ]; then
+  # Only the fleet-state digest's own read dies; the home-summary refresh probes
+  # the same pane earlier and must not.
+  stage=\$(cat "\${FM_SESSION_START_STAGE_FILE:-/dev/null}" 2>/dev/null || true)
+  if [ "\${3:-}" = "$killpane" ] && [ "\$stage" = fleet-state ]; then
+    pid=\$PPID target=
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+      [ -n "\$pid" ] && [ "\$pid" -gt 1 ] 2>/dev/null || break
+      cmd=\$(/bin/ps -ww -o command= -p "\$pid" 2>/dev/null)
+      case "\$cmd" in
+        *fm-session-start.sh*)
+          [ "$mode" = read-slot ] && target=\$pid
+          break ;;
+      esac
+      # The timeout wrapper and its status-recording runner shell also carry
+      # the read script as later arguments; only the read shell itself is a
+      # bash -c whose argv has no runner status file.
+      case "$mode:\$cmd" in
+        read-shell:*status_file=*) ;;
+        "read-shell:bash -c"*fm_backend_target_exists*) target=\$pid ;;
+      esac
+      pid=\$(/bin/ps -o ppid= -p "\$pid" 2>/dev/null | tr -d ' ')
+    done
+    [ -n "\$target" ] && kill -KILL "\$target" 2>/dev/null
+    exit 0
+  fi
+  [ "\${3:-}" = "$live" ] && exit 0
+  exit 1
+fi
+exit 1
+SH
+  chmod +x "$fakebin/herdr"
+}
+
+test_endpoint_read_death_reports_its_task_without_proc() {
+  local rec root home fakebin out status mode
+  for mode in read-shell read-slot; do
+    rec=$(new_world "endpoint-death-ps-$mode")
+    IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+    make_fake_toolchain "$fakebin"
+    make_fake_ps_claude "$fakebin"
+    make_fake_herdr_ps_kill "$fakebin" "p-live" "p-doom" "$mode"
+
+    printf 'window=sess:p-doom\nkind=ship\nbackend=herdr\n' > "$home/state/task-a-doom.meta"
+    printf 'working: doomed task marker\n' > "$home/state/task-a-doom.status"
+    printf 'window=sess:p-live\nkind=ship\nbackend=herdr\n' > "$home/state/task-z-live.meta"
+
+    status=0
+    out=$(FM_HOME_SUMMARY_TIMEOUT=5 run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
+
+    expect_code 0 "$status" "$mode: a killed endpoint read must not fail the digest"
+    assert_contains "$out" \
+      "endpoint: error (backend=herdr window=sess:p-doom - the endpoint read died or hit its 10s bound; the digest continued past it)" \
+      "$mode: a killed endpoint read was not reported as that task's own error line"
+    assert_contains "$out" "endpoint: alive (backend=herdr window=sess:p-live)" \
+      "$mode: the digest did not report the task after the killed read"
+    assert_contains "$out" "working: doomed task marker" \
+      "$mode: the doomed task's status tail was lost along with its endpoint read"
+    assert_contains "$out" "NEXT STEP" "$mode: a killed endpoint read cost the digest its closing reminder"
+    assert_not_contains "$out" "STARTUP TRUNCATED - SESSION START" \
+      "$mode: an isolated endpoint-read death raised the truncation banner"
+  done
+
+  pass "a killed endpoint read or result slot becomes that task's error line without /proc, and the digest completes"
+}
+
 # --- stage timings -------------------------------------------------------------
 
 test_stage_timings_record_every_stage_without_leaking() {
@@ -3444,6 +3526,7 @@ test_endpoint_read_hang_is_bounded_and_reported
 test_endpoint_bound_rejects_padded_zero
 test_endpoint_reads_run_concurrently_and_print_in_task_order
 test_endpoint_job_cap_serializes_reads
+test_endpoint_read_death_reports_its_task_without_proc
 test_stage_timings_record_every_stage_without_leaking
 test_perl_timeout_fallback_reports_signal_death_nonzero
 test_abnormal_digest_death_banners_and_exits_zero
