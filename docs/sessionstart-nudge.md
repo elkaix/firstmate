@@ -146,9 +146,10 @@ Some digest work remains local but unbounded:
 
 So the whole digest still runs as one bounded child, default 120s via `FM_SESSION_START_TIMEOUT`.
 
-Each per-task endpoint liveness read runs serially in its own crash-isolated child, bounded by `FM_SESSION_START_ENDPOINT_TIMEOUT` (default 10s; a non-numeric or zero value falls back to the default).
+Each per-task endpoint liveness read runs in its own crash-isolated child, bounded by `FM_SESSION_START_ENDPOINT_TIMEOUT` (default 10s; a non-numeric or zero value falls back to the default).
+Up to `FM_SESSION_START_ENDPOINT_JOBS` reads (default 8) run at once, and their lines still print in task order.
 So a read that hangs or dies becomes that task's own `endpoint: error` line and the digest continues.
-With a wedged backend the stage's ceiling is tasks times that per-read bound and can itself reach the digest bound.
+With a wedged backend the stage's ceiling is the number of batches (tasks divided by that job count, rounded up) times that per-read bound and can itself reach the digest bound.
 
 The per-item backlog row reads inside bootstrap's reconcile and close-replay sweeps are the exception.
 Each of those reads is bounded by `FM_BACKLOG_ROW_TIMEOUT_SECS` (default 10s) through `bin/fm-backlog-transition-lib.sh`.
