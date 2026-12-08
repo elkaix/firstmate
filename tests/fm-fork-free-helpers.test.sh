@@ -317,6 +317,17 @@ if [ "$(uname -s)" != Darwin ]; then
   calls=$(grep -c . "$3" || true)
   [ "$calls" -eq 1 ] || printf 'paired read ran stat %s times\n' "$calls"
 fi
+mtime=$(_fm_status_file_mtime "$4")
+: > "$3"
+_fm_status_read_mtime_ident_size "$4" || printf 'triple read failed\n'
+[ "$_FM_STAT_MTIME" = "$mtime" ] || printf 'triple mtime %q, single %q\n' "$_FM_STAT_MTIME" "$mtime"
+[ "$_FM_STAT_IDENTITY" = "$ident" ] || printf 'triple identity %q, single %q\n' "$_FM_STAT_IDENTITY" "$ident"
+[ "$_FM_STAT_SIZE" = "$size" ] || printf 'triple size %q, single %q\n' "$_FM_STAT_SIZE" "$size"
+if [ "$(uname -s)" != Darwin ]; then
+  calls=$(grep -c . "$3" || true)
+  [ "$calls" -eq 1 ] || printf 'triple read ran stat %s times\n' "$calls"
+fi
+_fm_status_read_mtime_ident_size "$4.missing" && printf 'missing file triple read succeeded\n'
 _fm_status_read_ident_size "$4.missing" && printf 'missing file read succeeded\n'
 FM_STATUS_IDENTITY_READER=echo FM_STATUS_SIZE_READER=echo _fm_status_read_ident_size "$4" \
   || printf 'injected read failed\n'
@@ -329,10 +340,12 @@ if [ "$(uname -s)" != Darwin ]; then
   _fm_status_read_ident_size "$4" || printf 'weak paired read failed\n'
   [ "$_FM_STAT_IDENTITY" = "$want" ] || printf 'weak paired identity %q, want %q\n' "$_FM_STAT_IDENTITY" "$want"
   [ "$_FM_STAT_SIZE" = "$size" ] || printf 'weak paired size %q, want %q\n' "$_FM_STAT_SIZE" "$size"
+  _fm_status_read_mtime_ident_size "$4" || printf 'weak triple read failed\n'
+  [ "$_FM_STAT_MTIME" = "$mtime" ] || printf 'weak triple mtime %q, want %q\n' "$_FM_STAT_MTIME" "$mtime"
 fi
 SH
   run_everywhere "status identity and size read" "$script" "$shim" "$log" "$file" "$weak_shim"
-  pass "status identity and size come from one stat read and match the single helpers"
+  pass "status identity, size, and mtime come from one stat read and match the single helpers"
 }
 
 if [ -n "${FM_TEST_ONLY:-}" ]; then
