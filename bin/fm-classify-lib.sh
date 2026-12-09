@@ -1441,19 +1441,23 @@ _fm_open_decisions_file_ident() {  # <file> -> strongest available identity
   printf '%s' "$_FM_STAT_IDENTITY"
 }
 
-# One stat exec sets _FM_STAT_IDENTITY and _FM_STAT_SIZE for <file>, because
-# the drain reads identity and size of every status file several times and
-# each exec is slow on a loaded host.
+# One stat exec sets _FM_STAT_IDENTITY, _FM_STAT_SIZE, and _FM_STAT_MTIME for
+# <file>, because the drain reads identity and size of every status file
+# several times and each exec is slow on a loaded host. _FM_STAT_MTIME is the
+# same value _fm_status_file_mtime prints, or empty when it is unreadable.
 _fm_status_stat_fields() {  # <file>
   local out dev_ino epoch birth rest
   if [ "$_FM_CLASSIFY_UNAME_S" = Darwin ]; then
-    out=$(LC_ALL=C /usr/bin/stat -f '%d:%i%t%z%t%B%t%FB' "$1" 2>/dev/null) || return 1
+    out=$(LC_ALL=C /usr/bin/stat -f '%d:%i%t%z%t%B%t%FB%t%m' "$1" 2>/dev/null) || return 1
   else
-    out=$(LC_ALL=C stat -c $'%d:%i\t%s\t%W\t%w' "$1" 2>/dev/null) || return 1
+    out=$(LC_ALL=C stat -c $'%d:%i\t%s\t%W\t%w\t%Y' "$1" 2>/dev/null) || return 1
   fi
   dev_ino=${out%%$'\t'*}; rest=${out#*$'\t'}
   _FM_STAT_SIZE=${rest%%$'\t'*}; rest=${rest#*$'\t'}
-  epoch=${rest%%$'\t'*}; birth=${rest#*$'\t'}
+  epoch=${rest%%$'\t'*}; rest=${rest#*$'\t'}
+  birth=${rest%%$'\t'*}
+  case "$rest" in *$'\t'*) _FM_STAT_MTIME=${rest#*$'\t'} ;; *) _FM_STAT_MTIME= ;; esac
+  case "$_FM_STAT_MTIME" in *[!0-9]*) _FM_STAT_MTIME= ;; esac
   [ "$epoch" != 0 ] || birth=''
   case "$dev_ino$birth" in *$'\t'*|*$'\n'*|'') return 1 ;; esac
   if [ -n "$birth" ]; then
@@ -1472,6 +1476,20 @@ _fm_status_read_ident_size() {  # <status-file>
     return 0
   fi
   _fm_status_stat_fields "$1"
+}
+
+# Set _FM_STAT_MTIME, _FM_STAT_SIZE, and _FM_STAT_IDENTITY for one status file
+# with one stat exec. Injected test readers are honored in the order the
+# single-field helpers were always called: mtime, size, identity.
+_fm_status_read_mtime_ident_size() {  # <status-file>
+  if [ -n "${FM_STATUS_IDENTITY_READER:-}" ] || [ -n "${FM_STATUS_SIZE_READER:-}" ]; then
+    _FM_STAT_MTIME=$(_fm_status_file_mtime "$1") || return 1
+    _FM_STAT_SIZE=$(_fm_status_file_size "$1") || return 1
+    _FM_STAT_IDENTITY=$(_fm_open_decisions_file_ident "$1") || return 1
+    return 0
+  fi
+  _fm_status_stat_fields "$1" || return 1
+  [ -n "$_FM_STAT_MTIME" ]
 }
 
 _fm_status_file_size() {  # <status-file>
@@ -1693,6 +1711,39 @@ status_presentation_snapshot() {  # <state>
 # below this bound. A pathological latest line that crosses the fixed bound is
 # intentionally unclassifiable and omitted: bounded memory and never presenting
 # a possibly routine line as captain-facing take precedence on that edge.
+
+# Print "<end-offset>\t<line>" for the latest non-blank line of a span.
+# <length> -1 reads <path> from <seek> to its end; any other length must be
+# read in full, the same exact-span read _fm_status_read_span performs, or the
+# record fails. <skip-first> drops a leading partial line, and offsets are
+# reported from <offset-base>, the span's start in the status log.
+_fm_status_latest_event_record() {  # <path> <seek> <length|-1> <skip-first> <offset-base>
+  LC_ALL=C perl -MFcntl=:DEFAULT -e '
+    my ($path, $seek, $length, $skip_first, $base) = @ARGV;
+    sysopen(my $file, $path, O_RDONLY | O_NOFOLLOW) or exit 1;
+    sysseek($file, $seek, 0) == $seek or exit 1;
+    my $span = "";
+    while ($length != 0) {
+      my $want = ($length < 0 || $length > 65536) ? 65536 : $length;
+      my $read = sysread($file, my $chunk, $want);
+      defined($read) or exit 1;
+      if ($read == 0) { last if $length < 0; exit 1; }
+      $span .= $chunk;
+      $length -= $read if $length > 0;
+    }
+    open my $lines, "<", \$span or exit 1;
+    scalar(<$lines>) if $skip_first;
+    my ($latest, $end);
+    while (defined(my $line = <$lines>)) {
+      next unless $line =~ /[^\s]/;
+      $line =~ s/[\r\n]+\z//;
+      ($latest, $end) = ($line, $base + tell($lines));
+    }
+    exit 1 unless defined $end;
+    print "$end\t$latest";
+  ' "$1" "$2" "$3" "$4" "$5"
+}
+
 FM_STATUS_SNAPSHOT_EVENT_LINE=
 FM_STATUS_SNAPSHOT_EVENT_MTIME=
 FM_STATUS_SNAPSHOT_EVENT_ENDPOINT=
@@ -1706,10 +1757,10 @@ status_snapshot_latest_event() {  # <status-file> <captured-endpoint> <captured-
   case "$endpoint" in ''|*[!0-9]*|0) return 1 ;; esac
   [ -n "$expected_ident" ] || return 1
 
-  before_mtime=$(_fm_status_file_mtime "$f") || return 1
-  before_size=$(_fm_status_file_size "$f") || return 1
-  before_size=${before_size//[[:space:]]/}
-  before_ident=$(_fm_open_decisions_file_ident "$f") || return 1
+  _fm_status_read_mtime_ident_size "$f" || return 1
+  before_mtime=$_FM_STAT_MTIME
+  before_size=${_FM_STAT_SIZE//[[:space:]]/}
+  before_ident=$_FM_STAT_IDENTITY
   case "$before_mtime:$before_size" in *[!0-9:]*) return 1 ;; esac
   [ "$before_size" -eq "$endpoint" ] && [ "$before_ident" = "$expected_ident" ] || return 1
 
@@ -1720,33 +1771,29 @@ status_snapshot_latest_event() {  # <status-file> <captured-endpoint> <captured-
     start=0
   fi
   length=$((endpoint - start))
-  scratch="$(_fm_status_span_scratch "$f").latest"
-  _fm_status_read_span "$f" "$start" "$length" > "$scratch" 2>/dev/null \
-    || { rm -f "$scratch"; return 1; }
-  if record=$(LC_ALL=C perl -e '
-    my ($path, $start, $skip_first) = @ARGV;
-    open my $file, "<", $path or exit 1;
-    binmode $file;
-    scalar(<$file>) if $skip_first;
-    my ($latest, $end);
-    while (defined(my $line = <$file>)) {
-      next unless $line =~ /[^\s]/;
-      $line =~ s/[\r\n]+\z//;
-      ($latest, $end) = ($line, $start + tell($file));
-    }
-    exit 1 unless defined $end;
-    print "$end\t$latest";
-  ' "$scratch" "$start" "$skip_first"); then :; else rm -f "$scratch"; return 1; fi
-  rm -f "$scratch"
+  if [ -n "${FM_STATUS_SPAN_READER:-}" ]; then
+    # An injected span reader owns the read, so its bytes go through a scratch
+    # file exactly as they always did.
+    scratch="$(_fm_status_span_scratch "$f").latest"
+    _fm_status_read_span "$f" "$start" "$length" > "$scratch" 2>/dev/null \
+      || { rm -f "$scratch"; return 1; }
+    if record=$(_fm_status_latest_event_record "$scratch" 0 -1 "$skip_first" "$start"); then :
+    else rm -f "$scratch"; return 1; fi
+    rm -f "$scratch"
+  else
+    # One Perl reads the span straight from the log and finds its latest
+    # event: no scratch file and no second process per changed log.
+    record=$(_fm_status_latest_event_record "$f" "$start" "$length" "$skip_first" "$start") || return 1
+  fi
   event_endpoint=${record%%$'\t'*}
   line=${record#*$'\t'}
   case "$event_endpoint" in ''|*[!0-9]*) return 1 ;; esac
   [ -n "$line" ] || return 1
 
-  after_mtime=$(_fm_status_file_mtime "$f") || return 1
-  after_size=$(_fm_status_file_size "$f") || return 1
-  after_size=${after_size//[[:space:]]/}
-  after_ident=$(_fm_open_decisions_file_ident "$f") || return 1
+  _fm_status_read_mtime_ident_size "$f" || return 1
+  after_mtime=$_FM_STAT_MTIME
+  after_size=${_FM_STAT_SIZE//[[:space:]]/}
+  after_ident=$_FM_STAT_IDENTITY
   case "$after_mtime:$after_size" in *[!0-9:]*) return 1 ;; esac
   [ "$after_mtime" = "$before_mtime" ] \
     && [ "$after_size" -eq "$endpoint" ] \

@@ -910,6 +910,8 @@ EOF
   # The rest of the digest (read-only-safe) still completed.
   assert_contains "$out" "FLEET STATE" "fleet-state digest section missing on the read-only path"
   assert_contains "$out" "NEXT STEP" "closing reminder missing on the read-only path"
+  assert_absent "$home/state/.session-start.timings" \
+    "a lock-refused read-only session published stage timings into state/"
 
   pass "a lock refusal prints a loud read-only banner, skips every mutating step, and still completes the digest"
 }
@@ -1576,6 +1578,251 @@ EOF
   [ "$stray" -eq 0 ] || fail "the fallback bound left $stray hung herdr process(es) behind"
 
   pass "a padded-zero per-read bound falls back to the 10s default instead of removing the bound"
+}
+
+# make_fake_herdr_rendezvous <fakebin> <waiting-pane> <arriving-pane> <marker>:
+# during the fleet-state stage, `pane get <arriving-pane>` creates <marker> and
+# succeeds, and `pane get <waiting-pane>` succeeds only once <marker> exists,
+# giving up after 10s; any earlier probe of either pane just succeeds. The
+# waiting task sorts first, so its read can only see the marker when the
+# arriving task's read runs while it is still waiting: serial reads leave it
+# waiting until its own bound fires.
+make_fake_herdr_rendezvous() {
+  local fakebin=$1 waiting=$2 arriving=$3 marker=$4
+  cat > "$fakebin/herdr" <<SH
+#!/usr/bin/env bash
+set -u
+if [ "\${1:-}" = pane ] && [ "\${2:-}" = get ]; then
+  # The home-summary refresh probes the same panes during the role stage; only
+  # the fleet-state digest's own reads take part in the rendezvous.
+  stage=\$(cat "\${FM_SESSION_START_STAGE_FILE:-/dev/null}" 2>/dev/null || true)
+  [ "\$stage" = fleet-state ] || exit 0
+  if [ "\${3:-}" = "$arriving" ]; then
+    : > "$marker"
+    exit 0
+  fi
+  if [ "\${3:-}" = "$waiting" ]; then
+    i=0
+    while [ "\$i" -lt 100 ]; do
+      [ -e "$marker" ] && exit 0
+      sleep 0.1
+      i=\$((i + 1))
+    done
+  fi
+  exit 1
+fi
+exit 1
+SH
+  chmod +x "$fakebin/herdr"
+}
+
+# fleet_line_number <output> <exact-line>: the 1-based line number of the first
+# line equal to <exact-line>, or 0 when no line matches.
+fleet_line_number() {
+  printf '%s\n' "$1" | awk -v want="$2" '$0 == want { print NR; found = 1; exit } END { if (!found) print 0 }'
+}
+
+test_endpoint_reads_run_concurrently_and_print_in_task_order() {
+  local rec root home fakebin out status jobs a_head a_end b_head b_end stray
+  rec=$(new_world endpoint-concurrent)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  make_fake_herdr_rendezvous "$fakebin" "p-wait" "p-arrive" "${root%/root}/arrived"
+
+  printf 'window=sess:p-wait\nkind=ship\nbackend=herdr\n' > "$home/state/task-a-wait.meta"
+  printf 'working: waiting task marker\n' > "$home/state/task-a-wait.status"
+  printf 'window=sess:p-arrive\nkind=ship\nbackend=herdr\n' > "$home/state/task-b-arrive.meta"
+
+  # The default job count and a padded zero, which must fall back to it.
+  for jobs in default 00; do
+    rm -f "${root%/root}/arrived"
+    status=0
+    if [ "$jobs" = default ]; then
+      out=$(FM_HOME_SUMMARY_TIMEOUT=5 FM_SESSION_START_ENDPOINT_TIMEOUT=3 \
+        run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
+    else
+      out=$(FM_HOME_SUMMARY_TIMEOUT=5 FM_SESSION_START_ENDPOINT_TIMEOUT=3 FM_SESSION_START_ENDPOINT_JOBS=$jobs \
+        run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
+    fi
+    expect_code 0 "$status" "concurrent endpoint reads (jobs=$jobs) must not fail the digest"
+    assert_contains "$out" "endpoint: alive (backend=herdr window=sess:p-wait)" \
+      "jobs=$jobs: the first task's read never overlapped the second task's read"
+    assert_contains "$out" "endpoint: alive (backend=herdr window=sess:p-arrive)" \
+      "jobs=$jobs: the second task's endpoint was not reported alive"
+
+    a_head=$(fleet_line_number "$out" "--- task-a-wait ---")
+    a_end=$(fleet_line_number "$out" "endpoint: alive (backend=herdr window=sess:p-wait)")
+    b_head=$(fleet_line_number "$out" "--- task-b-arrive ---")
+    b_end=$(fleet_line_number "$out" "endpoint: alive (backend=herdr window=sess:p-arrive)")
+    [ "$a_head" -gt 0 ] && [ "$a_head" -lt "$a_end" ] && [ "$a_end" -lt "$b_head" ] && [ "$b_head" -lt "$b_end" ] \
+      || fail "jobs=$jobs: endpoint lines left task order (lines $a_head $a_end $b_head $b_end)"
+    assert_contains "$out" "working: waiting task marker" \
+      "jobs=$jobs: the first task's status tail was lost"
+  done
+
+  stray=$(pgrep -f "$fakebin/herdr" 2>/dev/null | wc -l | tr -d ' ')
+  [ "$stray" -eq 0 ] || fail "concurrent endpoint reads left $stray herdr process(es) behind"
+
+  pass "per-task endpoint reads overlap, and each result still prints under its own task in task order"
+}
+
+test_endpoint_job_cap_serializes_reads() {
+  local rec root home fakebin out status=0
+  rec=$(new_world endpoint-job-cap)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  make_fake_herdr_rendezvous "$fakebin" "p-wait" "p-arrive" "${root%/root}/arrived"
+
+  printf 'window=sess:p-wait\nkind=ship\nbackend=herdr\n' > "$home/state/task-a-wait.meta"
+  printf 'window=sess:p-arrive\nkind=ship\nbackend=herdr\n' > "$home/state/task-b-arrive.meta"
+
+  out=$(FM_HOME_SUMMARY_TIMEOUT=5 FM_SESSION_START_ENDPOINT_TIMEOUT=2 FM_SESSION_START_ENDPOINT_JOBS=1 \
+    run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
+
+  expect_code 0 "$status" "a one-read job cap must not fail the digest"
+  assert_contains "$out" \
+    "endpoint: error (backend=herdr window=sess:p-wait - the endpoint read died or hit its 2s bound; the digest continued past it)" \
+    "a one-read job cap still let the second read start while the first was waiting"
+  assert_contains "$out" "endpoint: alive (backend=herdr window=sess:p-arrive)" \
+    "the read after a bounded one under a one-read job cap was not reported"
+
+  pass "FM_SESSION_START_ENDPOINT_JOBS caps how many endpoint reads run at once"
+}
+
+# make_fake_herdr_ps_kill <fakebin> <live-pane> <kill-pane> <mode>: like
+# make_fake_herdr_deadly_read, but walks the probe's ancestry with /bin/ps, so it
+# runs on hosts without /proc. `pane get <kill-pane>` KILLs one ancestor and
+# then exits 0:
+#   read-shell  - the topmost shell running the endpoint read's
+#                 fm_backend_target_exists script, so the bounded read itself
+#                 dies and its runner reports a signal death;
+#   read-slot   - the digest's background shell that owns the read's result
+#                 slot, so it dies before it can record any exit status.
+make_fake_herdr_ps_kill() {
+  local fakebin=$1 live=$2 killpane=$3 mode=$4
+  cat > "$fakebin/herdr" <<SH
+#!/usr/bin/env bash
+set -u
+if [ "\${1:-}" = pane ] && [ "\${2:-}" = get ]; then
+  # Only the fleet-state digest's own read dies; the home-summary refresh probes
+  # the same pane earlier and must not.
+  stage=\$(cat "\${FM_SESSION_START_STAGE_FILE:-/dev/null}" 2>/dev/null || true)
+  if [ "\${3:-}" = "$killpane" ] && [ "\$stage" = fleet-state ]; then
+    pid=\$PPID target=
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+      [ -n "\$pid" ] && [ "\$pid" -gt 1 ] 2>/dev/null || break
+      cmd=\$(/bin/ps -ww -o command= -p "\$pid" 2>/dev/null)
+      case "\$cmd" in
+        *fm-session-start.sh*)
+          [ "$mode" = read-slot ] && target=\$pid
+          break ;;
+      esac
+      # The timeout wrapper and its status-recording runner shell also carry
+      # the read script as later arguments; only the read shell itself is a
+      # bash -c whose argv has no runner status file.
+      case "$mode:\$cmd" in
+        read-shell:*status_file=*) ;;
+        "read-shell:bash -c"*fm_backend_target_exists*) target=\$pid ;;
+      esac
+      pid=\$(/bin/ps -o ppid= -p "\$pid" 2>/dev/null | tr -d ' ')
+    done
+    [ -n "\$target" ] && kill -KILL "\$target" 2>/dev/null
+    exit 0
+  fi
+  [ "\${3:-}" = "$live" ] && exit 0
+  exit 1
+fi
+exit 1
+SH
+  chmod +x "$fakebin/herdr"
+}
+
+test_endpoint_read_death_reports_its_task_without_proc() {
+  local rec root home fakebin out status mode
+  for mode in read-shell read-slot; do
+    rec=$(new_world "endpoint-death-ps-$mode")
+    IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+    make_fake_toolchain "$fakebin"
+    make_fake_ps_claude "$fakebin"
+    make_fake_herdr_ps_kill "$fakebin" "p-live" "p-doom" "$mode"
+
+    printf 'window=sess:p-doom\nkind=ship\nbackend=herdr\n' > "$home/state/task-a-doom.meta"
+    printf 'working: doomed task marker\n' > "$home/state/task-a-doom.status"
+    printf 'window=sess:p-live\nkind=ship\nbackend=herdr\n' > "$home/state/task-z-live.meta"
+
+    status=0
+    out=$(FM_HOME_SUMMARY_TIMEOUT=5 run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
+
+    expect_code 0 "$status" "$mode: a killed endpoint read must not fail the digest"
+    assert_contains "$out" \
+      "endpoint: error (backend=herdr window=sess:p-doom - the endpoint read died or hit its 10s bound; the digest continued past it)" \
+      "$mode: a killed endpoint read was not reported as that task's own error line"
+    assert_contains "$out" "endpoint: alive (backend=herdr window=sess:p-live)" \
+      "$mode: the digest did not report the task after the killed read"
+    assert_contains "$out" "working: doomed task marker" \
+      "$mode: the doomed task's status tail was lost along with its endpoint read"
+    assert_contains "$out" "NEXT STEP" "$mode: a killed endpoint read cost the digest its closing reminder"
+    assert_not_contains "$out" "STARTUP TRUNCATED - SESSION START" \
+      "$mode: an isolated endpoint-read death raised the truncation banner"
+  done
+
+  pass "a killed endpoint read or result slot becomes that task's error line without /proc, and the digest completes"
+}
+
+# --- stage timings -------------------------------------------------------------
+
+test_stage_timings_record_every_stage_without_leaking() {
+  local rec root home fakebin tmp out status=0 timings stage names leftovers
+  rec=$(new_world stage-timings)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  make_fake_tmux "$fakebin" "fm-sess:live-window"
+  printf 'window=fm-sess:live-window\nkind=ship\n' > "$home/state/task-live.meta"
+  tmp="${root%/root}/tmp"
+  mkdir -p "$tmp"
+
+  out=$(TMPDIR=$tmp FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
+  expect_code 0 "$status" "an instrumented session start must exit 0"
+  assert_contains "$out" "endpoint: alive (backend=tmux window=fm-sess:live-window)" \
+    "the instrumented run lost its endpoint result"
+
+  timings="$home/state/.session-start.timings"
+  assert_present "$timings" "a locked session start did not publish its stage timings"
+  names=$(awk -F'\t' '{ print $3 }' "$timings" | tr '\n' ' ')
+  for stage in setup lock role bootstrap wake-queue supervision-instructions read-once \
+    fleet-state network-checks context next-step total; do
+    case " $names" in *" $stage "*) ;; *) fail "stage timings have no '$stage' record (got: $names)" ;; esac
+  done
+  awk -F'\t' 'NF != 6 || $1 != "v1" || $2 != "session-start" || $4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/ { bad = 1 }
+    END { exit bad }' "$timings" \
+    || fail "stage timings hold a record outside the v1 session-start shape: $(cat "$timings")"
+  awk -F'\t' '$3 == "total" && $6 == "none:0:rc0" { found = 1 } END { exit !found }' "$timings" \
+    || fail "the total record does not carry the run's source, mode, and exit: $(cat "$timings")"
+
+  leftovers=$(find "$tmp" -name 'fm-session-start*' 2>/dev/null | wc -l | tr -d ' ')
+  [ "$leftovers" -eq 0 ] || fail "session start left $leftovers private temporary file(s) behind: $(ls -a "$tmp")"
+
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" PATH="$fakebin:$BASE_PATH" TMPDIR="$tmp" FM_FAKE_HARNESS_PID=$$ \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit --source compact) || status=$?
+  expect_code 0 "$status" "an instrumented re-emit must exit 0"
+  awk -F'\t' '$3 == "total" && $6 == "compact:1:rc0" { found = 1 } END { exit !found }' "$timings" \
+    || fail "a re-emit did not publish timings with its own source and mode: $(cat "$timings")"
+  awk -F'\t' '$6 ~ /^none:0/ { stale = 1 } END { exit stale }' "$timings" \
+    || fail "a re-emit appended to the previous run's timings instead of replacing them: $(cat "$timings")"
+
+  pass "stage timings record every stage of the latest locked run in their own file and leave nothing behind"
 }
 
 test_perl_timeout_fallback_reports_signal_death_nonzero() {
@@ -2296,6 +2543,13 @@ EOF
   assert_not_contains "$out" "NEXT STEP" "a truncated digest claimed to have reached its closing reminder"
   assert_absent "$home/state/.session-start-complete" \
     "a truncated startup recorded itself as complete"
+  # The stages that finished before the bound keep their timings, the stage it
+  # cut off has none, and the total names the bound's exit status.
+  assert_present "$home/state/.session-start.timings" "a truncated startup published no stage timings"
+  awk -F'\t' '$3 == "lock" { lock = 1 } $3 == "role" { role = 1 } $3 == "bootstrap" { boot = 1 }
+    $3 == "total" && $6 == "none:0:rc124" { total = 1 }
+    END { exit !(lock && role && !boot && total) }' "$home/state/.session-start.timings" \
+    || fail "a truncated startup's timings do not show its finished stages and its bound: $(cat "$home/state/.session-start.timings")"
 
   # The bound must reach the whole process group: a hung grandchild that
   # outlives the digest would keep holding whatever the digest was waiting on.
@@ -2553,6 +2807,53 @@ FIXTURE
     "the re-emit NEXT STEP does not say to print the supervision instructions"
 
   pass "--reemit stays under the hook output cap, keeps the safety lines inline, and points to each bulky section"
+}
+
+test_reemit_stays_under_the_cap_for_a_large_fleet() {
+  local rec root home fakebin reemit i id listed unlisted summary
+  rec=$(new_world reemit-large-fleet)
+  IFS='|' read -r root home fakebin <<FIXTURE
+$rec
+FIXTURE
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  for i in $(seq -w 1 60); do
+    id="example-task-with-a-long-descriptive-name-$i"
+    printf 'kind=ship\nwindow=fm-%s\n' "$id" > "$home/state/$id.meta"
+    printf 'working: status event\n' > "$home/state/$id.status"
+  done
+  # Two tasks with no recorded window need attention; they must stay inline
+  # even when the fleet listing runs out of room.
+  for id in zz-needs-attention-one zz-needs-attention-two; do
+    printf 'kind=ship\n' > "$home/state/$id.meta"
+  done
+  for i in $(seq -w 1 40); do
+    printf 'working: status event 001\n' > "$home/state/example-orphan-log-with-a-long-name-$i.status"
+  done
+
+  reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit)
+  [ "${#reemit}" -lt 10000 ] \
+    || fail "a 62-task re-emit is ${#reemit} characters, over the 10000-character hook output cap"
+
+  assert_contains "$reemit" "--- zz-needs-attention-one --- endpoint: unknown (no window recorded)" \
+    "a task that needs attention was dropped from the re-emit"
+  assert_contains "$reemit" "--- zz-needs-attention-two --- endpoint: unknown (no window recorded)" \
+    "a task that needs attention was dropped from the re-emit"
+
+  # Every task is either listed inline or counted in the not-listed line.
+  listed=$(printf '%s\n' "$reemit" | grep -c -- '^--- example-task-with-a-long-descriptive-name-[0-9]* --- endpoint: alive$' || true)
+  summary=$(printf '%s\n' "$reemit" | grep -- 'more task(s) under way are not listed here' || true)
+  [ -n "$summary" ] || fail "the re-emit dropped tasks without saying how many"
+  unlisted=${summary%% *}
+  [ "$((listed + unlisted))" -eq 60 ] \
+    || fail "listed ($listed) plus not-listed ($unlisted) tasks do not cover the 60 alive tasks"
+  [ "$listed" -gt 0 ] || fail "the re-emit listed no alive task at all"
+  assert_contains "$summary" "$home/state/*.meta" "the not-listed line does not point to the task records"
+  summary=$(printf '%s\n' "$reemit" | grep -- 'more orphan status log(s) are not listed here' || true)
+  [ -n "$summary" ] || fail "the re-emit dropped orphan status logs without saying how many"
+  pass "a re-emit of a 62-task fleet stays under the cap, keeps tasks needing attention inline, and counts the rest"
 }
 
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain() {
@@ -3270,6 +3571,10 @@ test_endpoint_liveness_herdr
 test_endpoint_read_death_is_isolated_and_reported
 test_endpoint_read_hang_is_bounded_and_reported
 test_endpoint_bound_rejects_padded_zero
+test_endpoint_reads_run_concurrently_and_print_in_task_order
+test_endpoint_job_cap_serializes_reads
+test_endpoint_read_death_reports_its_task_without_proc
+test_stage_timings_record_every_stage_without_leaking
 test_perl_timeout_fallback_reports_signal_death_nonzero
 test_abnormal_digest_death_banners_and_exits_zero
 test_composition_invokes_real_scripts
@@ -3303,6 +3608,7 @@ test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
+test_reemit_stays_under_the_cap_for_a_large_fleet
 test_reemit_supervision_command_runs_from_a_home_path_with_a_space
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact
 test_read_only_pi_compact_refreshes_against_its_own_session_identity

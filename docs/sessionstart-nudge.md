@@ -146,9 +146,10 @@ Some digest work remains local but unbounded:
 
 So the whole digest still runs as one bounded child, default 120s via `FM_SESSION_START_TIMEOUT`.
 
-Each per-task endpoint liveness read runs serially in its own crash-isolated child, bounded by `FM_SESSION_START_ENDPOINT_TIMEOUT` (default 10s; a non-numeric or zero value falls back to the default).
+Each per-task endpoint liveness read runs in its own crash-isolated child, bounded by `FM_SESSION_START_ENDPOINT_TIMEOUT` (default 10s; a non-numeric or zero value falls back to the default).
+Up to `FM_SESSION_START_ENDPOINT_JOBS` reads (default 8) run at once, and their lines still print in task order.
 So a read that hangs or dies becomes that task's own `endpoint: error` line and the digest continues.
-With a wedged backend the stage's ceiling is tasks times that per-read bound and can itself reach the digest bound.
+With a wedged backend the stage's ceiling is the number of batches (tasks divided by that job count, rounded up) times that per-read bound and can itself reach the digest bound.
 
 The per-item backlog row reads inside bootstrap's reconcile and close-replay sweeps are the exception.
 Each of those reads is bounded by `FM_BACKLOG_ROW_TIMEOUT_SECS` (default 10s) through `bin/fm-backlog-transition-lib.sh`.
@@ -245,6 +246,7 @@ Native stdout context injection is supported.
 Claude caps one hook output string at 10,000 characters.
 Above the cap the model receives a preview of the first 2,000 characters plus the path of a saved file, and is not asked to read that file.
 A context re-emit therefore prints each bulky section as a pointer to its file, so it stays under the cap, and its short `RE-EMIT CUE` says to read a pointed file only when the turn needs it.
+Its one-line-per-task fleet listing shares a fixed budget, so the listing does not grow with the fleet: tasks needing attention print first, and lines past the budget are counted with a pointer to where they are.
 
 ### Codex exec
 

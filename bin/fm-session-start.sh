@@ -55,10 +55,13 @@
 #                       endpoint-liveness read, each bounded and crash-
 #                       isolated so one task's read can never abort the
 #                       digest: read-only, always runs. The per-task reads
-#                       run serially, so with a wedged backend the stage's
-#                       ceiling is tasks x the per-read bound
-#                       (FM_SESSION_START_ENDPOINT_TIMEOUT, default 10s) and
-#                       can itself reach the digest's runtime bound.
+#                       run concurrently, at most
+#                       FM_SESSION_START_ENDPOINT_JOBS (default 8) at a
+#                       time, and print in task order, so with a wedged
+#                       backend the stage's ceiling is ceil(tasks / jobs) x
+#                       the per-read bound (FM_SESSION_START_ENDPOINT_TIMEOUT,
+#                       default 10s) and can itself reach the digest's
+#                       runtime bound.
 #   7. network checks - the result of the deferred network stage started back at
 #                       step 1, harvested WITHOUT waiting for it.
 #   8. context digest - data/projects.md, data/secondmates.md, data/captain.md,
@@ -202,6 +205,17 @@
 # Hosts without timeout, gtimeout, or perl use the shared pure-Bash watchdog, so
 # the digest never runs without the same hard bound and process-group cleanup.
 #
+# STAGE TIMINGS: every run that holds the fleet lock replaces
+# state/.session-start.timings with one bin/fm-timing-lib.sh record per stage
+# the child finished (scope session-start, detail <source>:<reemit-flag>), plus
+# a `setup` record for the work before the lock stage and a `total` record the
+# parent writes for the whole child, so a slow startup or compaction re-emit is
+# attributable from the record alone. A child cut off by the runtime bound
+# still publishes every stage it finished. A lock-refused read-only run
+# publishes nothing, because it writes nothing under state/. The file is
+# diagnostic only: a failure to write it changes nothing the digest prints or
+# how it exits.
+#
 # Usage: fm-session-start.sh [--reemit] [--source <source>]
 #   Prints the full ordered digest to stdout and always exits 0: this is a
 #   reporting command, not a gate. A lock refusal is reported as a loud
@@ -229,8 +243,16 @@
 #             and CONTEXT files - as a one-line pointer to its file or command,
 #             so it fits under a harness's hook output cap (Claude: 10,000
 #             characters) instead of spilling to a saved file whose whole read
-#             would spend the room the compaction just freed. A short RE-EMIT
-#             CUE prints first and says to read pointed files only as needed.
+#             would spend the room the compaction just freed. Each task under
+#             way is one line, its id and endpoint verdict, and each orphan
+#             status log is its id alone. Those lines share a fixed budget
+#             (REEMIT_FLEET_BUDGET characters), so the fleet listing does not
+#             grow with the fleet: tasks whose endpoint needs attention print
+#             first, and every line past the budget is counted, not dropped
+#             silently, in a line naming how many are not listed and where
+#             they are.
+#             A short RE-EMIT CUE prints first and says to read pointed files
+#             only as needed.
 #
 #   --source  The native session-open source, supplied only by
 #             fm-sessionstart-run.sh. A genuine `startup` that owns the active
@@ -288,7 +310,36 @@ done
 # that one as never emitted. Keep it in the exact order the digest prints.
 SESSION_START_STAGES='lock role bootstrap wake-queue supervision-instructions read-once fleet-state network-checks context next-step'
 
+# shellcheck source=bin/fm-timing-lib.sh
+. "$SCRIPT_DIR/fm-timing-lib.sh"
+
+# The parent's private scratch directory holds this child's stage timings and
+# endpoint-read results, and the parent removes it however the child ends, a
+# runtime-bound kill included.
+SESSION_START_SCRATCH_DIR=${FM_SESSION_START_SCRATCH_DIR:-}
+[ -n "$SESSION_START_SCRATCH_DIR" ] && [ -d "$SESSION_START_SCRATCH_DIR" ] || SESSION_START_SCRATCH_DIR=
+
+# Stage timing (see STAGE TIMINGS above). FM_TIMING_LOG is set only for each
+# record call, never exported, so no subprocess this digest runs inherits it.
+SESSION_START_TIMINGS=
+[ -z "$SESSION_START_SCRATCH_DIR" ] || SESSION_START_TIMINGS="$SESSION_START_SCRATCH_DIR/timings"
+SESSION_START_TIMING_DETAIL="${SESSION_SOURCE:-none}:$REEMIT"
+TIMED_STAGE=setup
+TIMED_STAGE_START_MS=$(fm_timing_now_ms)
+SESSION_START_EPOCH_MS=$TIMED_STAGE_START_MS
+
+stage_timing_record() {  # <stage-name> <start-ms>
+  [ -n "$SESSION_START_TIMINGS" ] || return 0
+  FM_TIMING_LOG=$SESSION_START_TIMINGS FM_TIMING_EPOCH_MS=$SESSION_START_EPOCH_MS \
+    fm_timing_record session-start "$1" "$2" "$SESSION_START_TIMING_DETAIL"
+}
+
 stage() {  # <stage-name>: breadcrumb for the parent's truncation banner
+  if [ -n "$SESSION_START_TIMINGS" ]; then
+    stage_timing_record "$TIMED_STAGE" "$TIMED_STAGE_START_MS"
+    TIMED_STAGE=$1
+    TIMED_STAGE_START_MS=$(fm_timing_now_ms)
+  fi
   [ -n "${FM_SESSION_START_STAGE_FILE:-}" ] || return 0
   printf '%s\n' "$1" > "$FM_SESSION_START_STAGE_FILE" 2>/dev/null || true
 }
@@ -311,26 +362,45 @@ if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
     # is lost, so the child still runs bounded.
     SESSION_START_STAGE_FILE=/dev/null
   fi
+  # The child appends its stage records to the timings file in a private
+  # scratch directory, and the parent publishes that file whole once the child
+  # has stopped. A read-only child empties it, and an empty record is never
+  # published.
+  SESSION_START_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/fm-session-start.XXXXXX" 2>/dev/null) \
+    || SESSION_START_SCRATCH=
+  SESSION_START_CHILD_START_MS=$(fm_timing_now_ms)
   if [ "$REEMIT" -eq 1 ]; then
     if [ -n "$SESSION_SOURCE" ]; then
       fm_run_timed "$SESSION_START_BUDGET" \
         env FM_SESSION_START_STAGE_FILE="$SESSION_START_STAGE_FILE" \
+        FM_SESSION_START_SCRATCH_DIR="$SESSION_START_SCRATCH" \
         "$SCRIPT_DIR/fm-session-start.sh" --reemit --source "$SESSION_SOURCE"
     else
       fm_run_timed "$SESSION_START_BUDGET" \
         env FM_SESSION_START_STAGE_FILE="$SESSION_START_STAGE_FILE" \
+        FM_SESSION_START_SCRATCH_DIR="$SESSION_START_SCRATCH" \
         "$SCRIPT_DIR/fm-session-start.sh" --reemit
     fi
   elif [ -n "$SESSION_SOURCE" ]; then
     fm_run_timed "$SESSION_START_BUDGET" \
       env FM_SESSION_START_STAGE_FILE="$SESSION_START_STAGE_FILE" \
+      FM_SESSION_START_SCRATCH_DIR="$SESSION_START_SCRATCH" \
       "$SCRIPT_DIR/fm-session-start.sh" --source "$SESSION_SOURCE"
   else
     fm_run_timed "$SESSION_START_BUDGET" \
       env FM_SESSION_START_STAGE_FILE="$SESSION_START_STAGE_FILE" \
+      FM_SESSION_START_SCRATCH_DIR="$SESSION_START_SCRATCH" \
       "$SCRIPT_DIR/fm-session-start.sh"
   fi
   SESSION_START_RC=$?
+  if [ -n "$SESSION_START_SCRATCH" ]; then
+    if [ -s "$SESSION_START_SCRATCH/timings" ]; then
+      FM_TIMING_LOG=$SESSION_START_SCRATCH/timings FM_TIMING_EPOCH_MS=$SESSION_START_CHILD_START_MS \
+        fm_timing_record session-start total "$SESSION_START_CHILD_START_MS" "$SESSION_START_TIMING_DETAIL:rc$SESSION_START_RC"
+      mv -f "$SESSION_START_SCRATCH/timings" "$STATE/.session-start.timings" 2>/dev/null || true
+    fi
+    rm -rf "${SESSION_START_SCRATCH:?}" 2>/dev/null || true
+  fi
   # ANY nonzero child exit is a truncation: the banner contract promises that
   # a stage that cannot print is named. Exit 124 is the bound firing; any
   # other status means the child died or was killed mid-stage, which truncates
@@ -407,6 +477,13 @@ case "$QUEUED_LIMIT" in ''|*[!0-9]*|0) QUEUED_LIMIT=20 ;; esac
 ENDPOINT_TIMEOUT=${FM_SESSION_START_ENDPOINT_TIMEOUT:-10}
 case "$ENDPOINT_TIMEOUT" in ''|*[!0-9]*) ENDPOINT_TIMEOUT=10 ;; esac
 [ "$ENDPOINT_TIMEOUT" -gt 0 ] 2>/dev/null || ENDPOINT_TIMEOUT=10
+# How many of those bounded reads may run at once. Each one costs a bash that
+# re-sources fm-backend.sh plus the backend's own probe, so a serial pass over
+# a 40-task fleet cost seconds; a cap keeps a large fleet from forking a read
+# per task all at once on an already loaded host.
+ENDPOINT_JOBS=${FM_SESSION_START_ENDPOINT_JOBS:-8}
+case "$ENDPOINT_JOBS" in ''|*[!0-9]*) ENDPOINT_JOBS=8 ;; esac
+[ "$ENDPOINT_JOBS" -gt 0 ] 2>/dev/null || ENDPOINT_JOBS=8
 BACKLOG_FIELDS=blocked_by,hold_kind,hold_reason
 
 RULE='================================================================================'
@@ -420,6 +497,31 @@ subsection() { printf '\n%s\n%s\n' "$1" "$SUBRULE"; }
 # in this file's header).
 print_reemit_pointer() {  # <path> <what to read it for>
   printf 'not reprinted in a context re-emit; read %s %s\n' "$1" "$2"
+}
+
+# A context re-emit lists each task and orphan status log on one line, and all
+# of those lines share this many characters, so the re-emit stays under a hook
+# output cap however many tasks are under way. Once a line does not fit, it and
+# every later one are counted instead of printed, and the section closes with
+# reemit_fleet_unlisted naming the count and the files that hold them all.
+REEMIT_FLEET_BUDGET=3000
+REEMIT_FLEET_USED=0
+REEMIT_FLEET_FULL=0
+REEMIT_FLEET_UNLISTED=0
+reemit_fleet_line() {  # <line>
+  if [ "$REEMIT_FLEET_FULL" -eq 0 ] && [ $((REEMIT_FLEET_USED + ${#1} + 1)) -le "$REEMIT_FLEET_BUDGET" ]; then
+    printf '%s\n' "$1"
+    REEMIT_FLEET_USED=$((REEMIT_FLEET_USED + ${#1} + 1))
+  else
+    REEMIT_FLEET_FULL=1
+    REEMIT_FLEET_UNLISTED=$((REEMIT_FLEET_UNLISTED + 1))
+  fi
+}
+reemit_fleet_unlisted() {  # <noun> <where-to-list-them>
+  [ "$REEMIT_FLEET_UNLISTED" -gt 0 ] || return 0
+  printf '%s more %s are not listed here, to keep this re-emit under the hook output cap; list them all with: %s\n' \
+    "$REEMIT_FLEET_UNLISTED" "$1" "$2"
+  REEMIT_FLEET_UNLISTED=0
 }
 
 # print_file_or_absent <path> <label>: full contents under a labeled
@@ -615,6 +717,32 @@ fm_session_start_endpoint_read() {  # <backend> <target> [expected-label]
   ' _ "$SCRIPT_DIR/fm-backend.sh" "$backend" "$target" "$label"
 }
 
+# fm_session_start_endpoint_read_async <dir> <slot> <backend> <target> <label>:
+# start one endpoint read in the background, leaving its stdout in
+# <dir>/<slot>.out, its stderr in <dir>/<slot>.err, and its exit status in
+# <dir>/<slot>.rc, so the printing pass replays both streams under their own
+# task. A read whose background shell dies before writing the status leaves no
+# .rc, which the reader treats as a died read. Waits only on its own pids, never
+# a bare `wait`, so no other child of this digest is ever waited on here.
+ENDPOINT_PIDS=()
+fm_session_start_endpoint_read_async() {  # <dir> <slot> <backend> <target> <label>
+  local dir=$1 slot=$2 backend=$3 target=$4 label=$5
+  (
+    rc=0
+    fm_session_start_endpoint_read "$backend" "$target" "$label" \
+      > "$dir/$slot.out" 2> "$dir/$slot.err" || rc=$?
+    printf '%s\n' "$rc" > "$dir/$slot.rc"
+  ) &
+  ENDPOINT_PIDS+=("$!")
+  [ "${#ENDPOINT_PIDS[@]}" -lt "$ENDPOINT_JOBS" ] || fm_session_start_endpoint_wait
+}
+
+fm_session_start_endpoint_wait() {
+  [ "${#ENDPOINT_PIDS[@]}" -gt 0 ] || return 0
+  wait "${ENDPOINT_PIDS[@]}" 2>/dev/null || true
+  ENDPOINT_PIDS=()
+}
+
 hash_file_sha256() {
   local file=$1 digest
   [ -f "$file" ] || return 1
@@ -718,6 +846,12 @@ printf '%s\n' "$LOCK_OUT"
 READ_ONLY=0
 if [ "$LOCK_RC" -ne 0 ]; then
   READ_ONLY=1
+  # A read-only session writes nothing under state/, its stage timings included:
+  # emptying the private record tells the parent not to publish it.
+  if [ -n "$SESSION_START_TIMINGS" ]; then
+    : > "$SESSION_START_TIMINGS" 2>/dev/null || true
+    SESSION_START_TIMINGS=
+  fi
   BAR='●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
   {
     printf '%s\n' "$BAR"
@@ -959,46 +1093,118 @@ print_backlog_compact "$DATA/backlog.md" "data/backlog.md"
 
 subsection "Work under way (state/*.meta)"
 if [ "$REEMIT" -eq 1 ]; then
-  printf 'Per task, only its endpoint is reprinted in a context re-emit. Its fields are in\n'
-  printf '%s/<id>.meta and its wake-EVENT history in <id>.status (bin/fm-crew-state.sh <id>\n' "$STATE"
-  printf 'owns current state); read one only when this turn needs it.\n'
+  printf 'Per task, only its id and endpoint verdict are reprinted in a context re-emit, tasks\n'
+  printf 'needing attention first. Its fields are in %s/<id>.meta and its wake-EVENT\n' "$STATE"
+  printf 'history in <id>.status (bin/fm-crew-state.sh <id> owns current state); read one\n'
+  printf 'only when this turn needs it.\n'
 fi
 META_FOUND=0
+# First pass: resolve every task's endpoint and start its liveness read,
+# ENDPOINT_JOBS at a time. The second pass prints in task order and reads each
+# result. Without a private result directory the reads run inline, one by one.
+META_FILES=() META_WINDOWS=() META_TARGETS=() META_BACKENDS=()
 for meta in "$STATE"/*.meta; do
   [ -f "$meta" ] || continue
-  META_FOUND=1
-  id=$(basename "$meta" .meta)
-  printf '\n--- %s ---\n' "$id"
-  [ "$REEMIT" -eq 1 ] || cat "$meta"
+  META_FILES+=("$meta")
+done
+ENDPOINT_DIR=
+[ "${#META_FILES[@]}" -eq 0 ] \
+  || ENDPOINT_DIR=$(mktemp -d "${SESSION_START_SCRATCH_DIR:-${TMPDIR:-/tmp}}/fm-session-start-endpoints.XXXXXX" 2>/dev/null) \
+  || ENDPOINT_DIR=
+slot=0
+while [ "$slot" -lt "${#META_FILES[@]}" ]; do
+  meta=${META_FILES[$slot]}
+  id=${meta##*/}; id=${id%.meta}
+  META_WINDOWS[slot]=$(fm_meta_get "$meta" window)
+  META_TARGETS[slot]=$(fm_backend_target_of_meta "$meta")
+  META_BACKENDS[slot]=
+  if [ -n "${META_WINDOWS[$slot]}" ]; then
+    META_BACKENDS[slot]=$(fm_backend_of_meta "$meta")
+    [ -z "$ENDPOINT_DIR" ] || fm_session_start_endpoint_read_async "$ENDPOINT_DIR" "$slot" \
+      "${META_BACKENDS[$slot]}" "${META_TARGETS[$slot]:-${META_WINDOWS[$slot]}}" "fm-$id"
+  fi
+  slot=$((slot + 1))
+done
+fm_session_start_endpoint_wait
 
-  window=$(fm_meta_get "$meta" window)
-  target=$(fm_backend_target_of_meta "$meta")
+REEMIT_ATTENTION_LINES=() REEMIT_ALIVE_LINES=()
+slot=0
+while [ "$slot" -lt "${#META_FILES[@]}" ]; do
+  meta=${META_FILES[$slot]}
+  META_FOUND=1
+  id=${meta##*/}; id=${id%.meta}
+  if [ "$REEMIT" -eq 0 ]; then
+    printf '\n--- %s ---\n' "$id"
+    cat "$meta"
+  fi
+
+  window=${META_WINDOWS[$slot]}
+  target=${META_TARGETS[$slot]}
+  # Only a background read's stdout, saved to a file, is replayed with its
+  # task; the inline fallback streams it, so no capture can wait on a probe
+  # descendant that still holds the pipe.
+  endpoint_out=''
+  endpoint_rc=''
   if [ -n "$window" ]; then
-    backend=$(fm_backend_of_meta "$meta")
+    backend=${META_BACKENDS[$slot]}
     endpoint_rc=0
-    fm_session_start_endpoint_read "$backend" "${target:-$window}" "fm-$id" || endpoint_rc=$?
+    if [ -n "$ENDPOINT_DIR" ]; then
+      [ ! -s "$ENDPOINT_DIR/$slot.out" ] || endpoint_out=$(cat "$ENDPOINT_DIR/$slot.out")
+      [ ! -s "$ENDPOINT_DIR/$slot.err" ] || cat "$ENDPOINT_DIR/$slot.err" >&2
+      # A missing or unreadable status means the read's own shell died before
+      # it could record one: the same "read died" verdict as a signal death.
+      endpoint_rc=
+      [ ! -f "$ENDPOINT_DIR/$slot.rc" ] || read -r endpoint_rc < "$ENDPOINT_DIR/$slot.rc" || endpoint_rc=
+      case "$endpoint_rc" in ''|*[!0-9]*) endpoint_rc=124 ;; esac
+    else
+      fm_session_start_endpoint_read "$backend" "${target:-$window}" "fm-$id" || endpoint_rc=$?
+    fi
     # Only the timeout owner's own statuses mean the read itself failed: 124 is
     # the bound firing and >=128 is a signal death. Every other nonzero status
     # is the probe's own verdict that the endpoint is gone.
     if [ "$endpoint_rc" -eq 0 ]; then
-      printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
+      endpoint="endpoint: alive (backend=$backend window=$window)"
     elif [ "$endpoint_rc" -eq 124 ] || [ "$endpoint_rc" -ge 128 ]; then
-      printf 'endpoint: error (backend=%s window=%s - the endpoint read died or hit its %ss bound; the digest continued past it)\n' \
-        "$backend" "$window" "$ENDPOINT_TIMEOUT"
+      endpoint="endpoint: error (backend=$backend window=$window - the endpoint read died or hit its ${ENDPOINT_TIMEOUT}s bound; the digest continued past it)"
     else
-      printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
+      endpoint="endpoint: dead (backend=$backend window=$window)"
     fi
   else
-    printf 'endpoint: unknown (no window recorded)\n'
+    endpoint='endpoint: unknown (no window recorded)'
   fi
 
-  status="$STATE/$id.status"
-  if [ -f "$status" ]; then
-    print_status_tail "$status"
-  elif [ "$REEMIT" -eq 0 ]; then
-    printf 'status tail: (no status file yet: %s)\n' "$status"
+  if [ "$REEMIT" -eq 1 ]; then
+    # One line per task. An alive endpoint needs no backend or window here;
+    # every other verdict needs attention, so it prints first.
+    if [ -n "$window" ] && [ "$endpoint_rc" -eq 0 ]; then
+      line="--- $id --- endpoint: alive"
+      [ -z "$endpoint_out" ] || line="$line $endpoint_out"
+      REEMIT_ALIVE_LINES+=("$line")
+    else
+      line="--- $id --- $endpoint"
+      [ -z "$endpoint_out" ] || line="$line $endpoint_out"
+      REEMIT_ATTENTION_LINES+=("$line")
+    fi
+  else
+    [ -z "$endpoint_out" ] || printf '%s\n' "$endpoint_out"
+    printf '%s\n' "$endpoint"
+    status="$STATE/$id.status"
+    if [ -f "$status" ]; then
+      print_status_tail "$status"
+    else
+      printf 'status tail: (no status file yet: %s)\n' "$status"
+    fi
   fi
+  slot=$((slot + 1))
 done
+[ -z "$ENDPOINT_DIR" ] || rm -rf "${ENDPOINT_DIR:?}" 2>/dev/null || true
+if [ "$REEMIT" -eq 1 ]; then
+  for line in ${REEMIT_ATTENTION_LINES[@]+"${REEMIT_ATTENTION_LINES[@]}"} \
+    ${REEMIT_ALIVE_LINES[@]+"${REEMIT_ALIVE_LINES[@]}"}; do
+    reemit_fleet_line "$line"
+  done
+  reemit_fleet_unlisted 'task(s) under way' "ls $STATE/*.meta"
+fi
 [ "$META_FOUND" -eq 1 ] || printf '(none)\n'
 
 subsection "Orphan status logs (state/*.status without matching .meta)"
@@ -1009,9 +1215,14 @@ for status in "$STATE"/*.status; do
   id=$(basename "$status" .status)
   [ -f "$STATE/$id.meta" ] && continue
   ORPHAN_STATUS_FOUND=1
+  if [ "$REEMIT" -eq 1 ]; then
+    reemit_fleet_line "--- $id ---"
+    continue
+  fi
   printf '\n--- %s ---\n' "$id"
   print_status_tail "$status"
 done
+[ "$REEMIT" -eq 0 ] || reemit_fleet_unlisted 'orphan status log(s)' "ls $STATE/*.status"
 [ "$ORPHAN_STATUS_FOUND" -eq 1 ] || printf '(none)\n'
 
 subsection "AFK"
@@ -1166,4 +1377,5 @@ if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ]; then
   fi
 fi
 
+stage_timing_record "$TIMED_STAGE" "$TIMED_STAGE_START_MS"
 exit 0
