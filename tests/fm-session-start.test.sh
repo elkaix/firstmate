@@ -2809,6 +2809,53 @@ FIXTURE
   pass "--reemit stays under the hook output cap, keeps the safety lines inline, and points to each bulky section"
 }
 
+test_reemit_stays_under_the_cap_for_a_large_fleet() {
+  local rec root home fakebin reemit i id listed unlisted summary
+  rec=$(new_world reemit-large-fleet)
+  IFS='|' read -r root home fakebin <<FIXTURE
+$rec
+FIXTURE
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  for i in $(seq -w 1 60); do
+    id="example-task-with-a-long-descriptive-name-$i"
+    printf 'kind=ship\nwindow=fm-%s\n' "$id" > "$home/state/$id.meta"
+    printf 'working: status event\n' > "$home/state/$id.status"
+  done
+  # Two tasks with no recorded window need attention; they must stay inline
+  # even when the fleet listing runs out of room.
+  for id in zz-needs-attention-one zz-needs-attention-two; do
+    printf 'kind=ship\n' > "$home/state/$id.meta"
+  done
+  for i in $(seq -w 1 40); do
+    printf 'working: status event 001\n' > "$home/state/example-orphan-log-with-a-long-name-$i.status"
+  done
+
+  reemit=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
+    "$SESSION_START" --reemit)
+  [ "${#reemit}" -lt 10000 ] \
+    || fail "a 62-task re-emit is ${#reemit} characters, over the 10000-character hook output cap"
+
+  assert_contains "$reemit" "--- zz-needs-attention-one --- endpoint: unknown (no window recorded)" \
+    "a task that needs attention was dropped from the re-emit"
+  assert_contains "$reemit" "--- zz-needs-attention-two --- endpoint: unknown (no window recorded)" \
+    "a task that needs attention was dropped from the re-emit"
+
+  # Every task is either listed inline or counted in the not-listed line.
+  listed=$(printf '%s\n' "$reemit" | grep -c -- '^--- example-task-with-a-long-descriptive-name-[0-9]* --- endpoint: alive$' || true)
+  summary=$(printf '%s\n' "$reemit" | grep -- 'more task(s) under way are not listed here' || true)
+  [ -n "$summary" ] || fail "the re-emit dropped tasks without saying how many"
+  unlisted=${summary%% *}
+  [ "$((listed + unlisted))" -eq 60 ] \
+    || fail "listed ($listed) plus not-listed ($unlisted) tasks do not cover the 60 alive tasks"
+  [ "$listed" -gt 0 ] || fail "the re-emit listed no alive task at all"
+  assert_contains "$summary" "$home/state/*.meta" "the not-listed line does not point to the task records"
+  summary=$(printf '%s\n' "$reemit" | grep -- 'more orphan status log(s) are not listed here' || true)
+  [ -n "$summary" ] || fail "the re-emit dropped orphan status logs without saying how many"
+  pass "a re-emit of a 62-task fleet stays under the cap, keeps tasks needing attention inline, and counts the rest"
+}
+
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain() {
   local rec root home fakebin network_report reemit sequence generation
   rec=$(new_world reemit)
@@ -3561,6 +3608,7 @@ test_runtime_bound_leaves_harness_ancestry_headroom
 test_codex_sessionstart_hook_chain_selects_the_codex_protocol
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
 test_reemit_fits_the_hook_output_cap_and_points_to_bulky_sections
+test_reemit_stays_under_the_cap_for_a_large_fleet
 test_reemit_supervision_command_runs_from_a_home_path_with_a_space
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact
 test_read_only_pi_compact_refreshes_against_its_own_session_identity

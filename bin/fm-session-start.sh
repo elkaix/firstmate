@@ -243,8 +243,16 @@
 #             and CONTEXT files - as a one-line pointer to its file or command,
 #             so it fits under a harness's hook output cap (Claude: 10,000
 #             characters) instead of spilling to a saved file whose whole read
-#             would spend the room the compaction just freed. A short RE-EMIT
-#             CUE prints first and says to read pointed files only as needed.
+#             would spend the room the compaction just freed. Each task under
+#             way is one line, its id and endpoint verdict, and each orphan
+#             status log is its id alone. Those lines share a fixed budget
+#             (REEMIT_FLEET_BUDGET characters), so the fleet listing does not
+#             grow with the fleet: tasks whose endpoint needs attention print
+#             first, and every line past the budget is counted, not dropped
+#             silently, in a line naming how many are not listed and where
+#             they are.
+#             A short RE-EMIT CUE prints first and says to read pointed files
+#             only as needed.
 #
 #   --source  The native session-open source, supplied only by
 #             fm-sessionstart-run.sh. A genuine `startup` that owns the active
@@ -489,6 +497,31 @@ subsection() { printf '\n%s\n%s\n' "$1" "$SUBRULE"; }
 # in this file's header).
 print_reemit_pointer() {  # <path> <what to read it for>
   printf 'not reprinted in a context re-emit; read %s %s\n' "$1" "$2"
+}
+
+# A context re-emit lists each task and orphan status log on one line, and all
+# of those lines share this many characters, so the re-emit stays under a hook
+# output cap however many tasks are under way. Once a line does not fit, it and
+# every later one are counted instead of printed, and the section closes with
+# reemit_fleet_unlisted naming the count and the files that hold them all.
+REEMIT_FLEET_BUDGET=3000
+REEMIT_FLEET_USED=0
+REEMIT_FLEET_FULL=0
+REEMIT_FLEET_UNLISTED=0
+reemit_fleet_line() {  # <line>
+  if [ "$REEMIT_FLEET_FULL" -eq 0 ] && [ $((REEMIT_FLEET_USED + ${#1} + 1)) -le "$REEMIT_FLEET_BUDGET" ]; then
+    printf '%s\n' "$1"
+    REEMIT_FLEET_USED=$((REEMIT_FLEET_USED + ${#1} + 1))
+  else
+    REEMIT_FLEET_FULL=1
+    REEMIT_FLEET_UNLISTED=$((REEMIT_FLEET_UNLISTED + 1))
+  fi
+}
+reemit_fleet_unlisted() {  # <noun> <where-to-list-them>
+  [ "$REEMIT_FLEET_UNLISTED" -gt 0 ] || return 0
+  printf '%s more %s are not listed here, to keep this re-emit under the hook output cap; list them all with: %s\n' \
+    "$REEMIT_FLEET_UNLISTED" "$1" "$2"
+  REEMIT_FLEET_UNLISTED=0
 }
 
 # print_file_or_absent <path> <label>: full contents under a labeled
@@ -1060,9 +1093,10 @@ print_backlog_compact "$DATA/backlog.md" "data/backlog.md"
 
 subsection "Work under way (state/*.meta)"
 if [ "$REEMIT" -eq 1 ]; then
-  printf 'Per task, only its endpoint is reprinted in a context re-emit. Its fields are in\n'
-  printf '%s/<id>.meta and its wake-EVENT history in <id>.status (bin/fm-crew-state.sh <id>\n' "$STATE"
-  printf 'owns current state); read one only when this turn needs it.\n'
+  printf 'Per task, only its id and endpoint verdict are reprinted in a context re-emit, tasks\n'
+  printf 'needing attention first. Its fields are in %s/<id>.meta and its wake-EVENT\n' "$STATE"
+  printf 'history in <id>.status (bin/fm-crew-state.sh <id> owns current state); read one\n'
+  printf 'only when this turn needs it.\n'
 fi
 META_FOUND=0
 # First pass: resolve every task's endpoint and start its liveness read,
@@ -1093,21 +1127,29 @@ while [ "$slot" -lt "${#META_FILES[@]}" ]; do
 done
 fm_session_start_endpoint_wait
 
+REEMIT_ATTENTION_LINES=() REEMIT_ALIVE_LINES=()
 slot=0
 while [ "$slot" -lt "${#META_FILES[@]}" ]; do
   meta=${META_FILES[$slot]}
   META_FOUND=1
   id=${meta##*/}; id=${id%.meta}
-  printf '\n--- %s ---\n' "$id"
-  [ "$REEMIT" -eq 1 ] || cat "$meta"
+  if [ "$REEMIT" -eq 0 ]; then
+    printf '\n--- %s ---\n' "$id"
+    cat "$meta"
+  fi
 
   window=${META_WINDOWS[$slot]}
   target=${META_TARGETS[$slot]}
+  # Only a background read's stdout, saved to a file, is replayed with its
+  # task; the inline fallback streams it, so no capture can wait on a probe
+  # descendant that still holds the pipe.
+  endpoint_out=''
+  endpoint_rc=''
   if [ -n "$window" ]; then
     backend=${META_BACKENDS[$slot]}
     endpoint_rc=0
     if [ -n "$ENDPOINT_DIR" ]; then
-      [ ! -s "$ENDPOINT_DIR/$slot.out" ] || cat "$ENDPOINT_DIR/$slot.out"
+      [ ! -s "$ENDPOINT_DIR/$slot.out" ] || endpoint_out=$(cat "$ENDPOINT_DIR/$slot.out")
       [ ! -s "$ENDPOINT_DIR/$slot.err" ] || cat "$ENDPOINT_DIR/$slot.err" >&2
       # A missing or unreadable status means the read's own shell died before
       # it could record one: the same "read died" verdict as a signal death.
@@ -1121,26 +1163,48 @@ while [ "$slot" -lt "${#META_FILES[@]}" ]; do
     # the bound firing and >=128 is a signal death. Every other nonzero status
     # is the probe's own verdict that the endpoint is gone.
     if [ "$endpoint_rc" -eq 0 ]; then
-      printf 'endpoint: alive (backend=%s window=%s)\n' "$backend" "$window"
+      endpoint="endpoint: alive (backend=$backend window=$window)"
     elif [ "$endpoint_rc" -eq 124 ] || [ "$endpoint_rc" -ge 128 ]; then
-      printf 'endpoint: error (backend=%s window=%s - the endpoint read died or hit its %ss bound; the digest continued past it)\n' \
-        "$backend" "$window" "$ENDPOINT_TIMEOUT"
+      endpoint="endpoint: error (backend=$backend window=$window - the endpoint read died or hit its ${ENDPOINT_TIMEOUT}s bound; the digest continued past it)"
     else
-      printf 'endpoint: dead (backend=%s window=%s)\n' "$backend" "$window"
+      endpoint="endpoint: dead (backend=$backend window=$window)"
     fi
   else
-    printf 'endpoint: unknown (no window recorded)\n'
+    endpoint='endpoint: unknown (no window recorded)'
   fi
 
-  status="$STATE/$id.status"
-  if [ -f "$status" ]; then
-    print_status_tail "$status"
-  elif [ "$REEMIT" -eq 0 ]; then
-    printf 'status tail: (no status file yet: %s)\n' "$status"
+  if [ "$REEMIT" -eq 1 ]; then
+    # One line per task. An alive endpoint needs no backend or window here;
+    # every other verdict needs attention, so it prints first.
+    if [ -n "$window" ] && [ "$endpoint_rc" -eq 0 ]; then
+      line="--- $id --- endpoint: alive"
+      [ -z "$endpoint_out" ] || line="$line $endpoint_out"
+      REEMIT_ALIVE_LINES+=("$line")
+    else
+      line="--- $id --- $endpoint"
+      [ -z "$endpoint_out" ] || line="$line $endpoint_out"
+      REEMIT_ATTENTION_LINES+=("$line")
+    fi
+  else
+    [ -z "$endpoint_out" ] || printf '%s\n' "$endpoint_out"
+    printf '%s\n' "$endpoint"
+    status="$STATE/$id.status"
+    if [ -f "$status" ]; then
+      print_status_tail "$status"
+    else
+      printf 'status tail: (no status file yet: %s)\n' "$status"
+    fi
   fi
   slot=$((slot + 1))
 done
 [ -z "$ENDPOINT_DIR" ] || rm -rf "${ENDPOINT_DIR:?}" 2>/dev/null || true
+if [ "$REEMIT" -eq 1 ]; then
+  for line in ${REEMIT_ATTENTION_LINES[@]+"${REEMIT_ATTENTION_LINES[@]}"} \
+    ${REEMIT_ALIVE_LINES[@]+"${REEMIT_ALIVE_LINES[@]}"}; do
+    reemit_fleet_line "$line"
+  done
+  reemit_fleet_unlisted 'task(s) under way' "ls $STATE/*.meta"
+fi
 [ "$META_FOUND" -eq 1 ] || printf '(none)\n'
 
 subsection "Orphan status logs (state/*.status without matching .meta)"
@@ -1151,9 +1215,14 @@ for status in "$STATE"/*.status; do
   id=$(basename "$status" .status)
   [ -f "$STATE/$id.meta" ] && continue
   ORPHAN_STATUS_FOUND=1
+  if [ "$REEMIT" -eq 1 ]; then
+    reemit_fleet_line "--- $id ---"
+    continue
+  fi
   printf '\n--- %s ---\n' "$id"
   print_status_tail "$status"
 done
+[ "$REEMIT" -eq 0 ] || reemit_fleet_unlisted 'orphan status log(s)' "ls $STATE/*.status"
 [ "$ORPHAN_STATUS_FOUND" -eq 1 ] || printf '(none)\n'
 
 subsection "AFK"
