@@ -1,0 +1,5 @@
+note split killed mid-way (awk exits 2), real fm_brief_notes_record on the real 3-relaunch brief
+error: could not split the progress notes out of /Volumes/Scratch/tmp/fm-lab.OOFQ05/pf/d/brief.md; refusing to rewrite it
+rc=1
+brief.md unchanged, byte for byte
+healthy retry rc=0; inline notes 1; NEW_NOTE at line 12

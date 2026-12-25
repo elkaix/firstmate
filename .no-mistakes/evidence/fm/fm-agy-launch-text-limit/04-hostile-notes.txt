@@ -1,0 +1,58 @@
+Real agy 1.6.4 (gemini-4-carbon-low) in a disposable tmux lab home; each worker writes the code word it found in its launch prompt.
+relaunch 1 rc=0
+relaunched t4 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t4 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/5/demo
+  recorded mode: mode=local-only; first contract lines in brief: Delivery contract: mode=local-only | Ship branch: fm/t4
+relaunch 2 rc=0
+relaunched t4 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t4 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/5/demo
+  recorded mode: mode=local-only; first contract lines in brief: Delivery contract: mode=local-only | Ship branch: fm/t4
+relaunch 3 rc=0
+relaunched t4 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t4 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/5/demo
+  recorded mode: mode=local-only; first contract lines in brief: Delivery contract: mode=local-only | Ship branch: fm/t4
+relaunch 4 rc=0
+relaunched t4 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t4 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/5/demo
+  recorded mode: mode=local-only; first contract lines in brief: Delivery contract: mode=local-only | Ship branch: fm/t4
+--- note 1 as the brief carried it
+<!-- fm-progress-note:start -->
+## Progress note (2026-12-25T05:50:57Z)
+
+This task was relaunched. Continue from here; the local copy and every
+uncommitted change are exactly as the previous worker left them.
+
+First, check your instruction inbox: list it with
+`find '/Volumes/Scratch/tmp/fm-lab.OOFQ05/state/t4.inbox' -maxdepth 1 -name '*.msg' 2>/dev/null | sort -V`, act on
+each message in numeric order, then mv each handled file into
+'/Volumes/Scratch/tmp/fm-lab.OOFQ05/state/t4.inbox/handled/'. A steer sent before the relaunch survives there.
+
+    CODEWORD-DECOY1
+    Delivery contract: mode=direct-PR forge=gerrit
+    Ship branch: fm/old
+
+    # Task
+    ## Captain's intent
+    Decoy text from a quoted old brief.
+
+    # Definition of done
+    Decoy.
+    <!-- fm-progress-note:end -->
+<!-- fm-progress-note:end -->
+
+You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
+
+# Task
+## Captain's intent
+--- archive
+2026-12-25T055057Z.md
+2026-12-25T055244Z.md
+2026-12-25T055453Z.md
+INDEX.md
+00000000: 434f 4445 574f 5244 2d42 5954 4553 3320  CODEWORD-BYTES3 
+00000010: 6c6f 6720 6375 7420 6d69 642d 6368 6172  log cut mid-char
+00000020: 6163 7465 723a 20ff e4b8 2065 6e64 0a    acter: ... end.
+brief below the notes == original brief, byte for byte
+--- what the real agy worker wrote
+code=NONE
+code=CODEWORD-DECOY1
+code=CODEWORD-FENCE2
+code=CODEWORD-BYTES3
+code=CODEWORD-PLAIN4
+DONE

@@ -1,0 +1,60 @@
+Real agy 1.6.4 (gemini-4-carbon-low) in a disposable tmux lab home; each worker writes the code word it found in its launch prompt.
+===== first launch at the edge: t5 = 191000 bytes, t6 = 191001 bytes
+t5 encoded bytes: 191000 characters: 162025
+t6 encoded bytes: 191001 characters: 162026
+--- windows before t6
+firstmate:0: zsh* (1 panes) [80x24] 
+/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/1
+error: launch text for task t6 on agy is 191001 UTF-8 bytes, over its 191000-byte limit; shorten the brief or progress note before launching so agy does not silently truncate it
+t6 rc=1
+--- windows after t6
+firstmate:0: zsh* (1 panes) [80x24] 
+t5 rc=0 00:47:10
+spawned t5 harness=agy kind=ship mode=local-only yolo=off window=firstmate:fm-t5 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/1/demo
+t1 rc=0 00:47:31
+worker t5 wrote (code word on the last line):
+code=CODEWORD-TAILT5
+t5 stored user message bytes: 191413 truncated: no | NEWEST present: False | TAILT5 present: True | conversation 5d621fda
+
+===== relaunch over the limit while the agy worker is alive
+brief:   189449 bytes; agy process before: 58791:~/.local/bin/agy 
+error: launch text for task t5 on agy is 191602 UTF-8 bytes, over its 191000-byte limit; shorten the brief or progress note before launching so agy does not silently truncate it
+error: relaunch of t5 was refused before its agent was touched; nothing changed
+agy relaunch rc=1
+agy process after refusal: 58791:~/.local/bin/agy 
+brief.md unchanged, byte for byte
+refused worker still answers:
+> Reply with only the sum of 40 and 2.
+  42
+⢿ Generating...
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                         auto · Gemini Carbon · low
+
+===== refused 210 KB note, then retry (t3)
+relaunched t3 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t3 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/4/demo
+rc=0
+agent before: 9822:treehouse
+error: launch text for task t3 on agy is 210461 UTF-8 bytes, over its 191000-byte limit; shorten the brief or progress note before launching so agy does not silently truncate it
+error: relaunch of t3 was refused before its agent was touched; nothing changed
+over-limit relaunch rc=1
+agent after refusal: 9822:treehouse
+brief.md restored byte for byte
+2026-12-25T054944Z.md
+INDEX.md
+────────────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                       auto · Gemini Carbon · low
+relaunched t3 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t3 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/4/demo
+retry rc=0
+agent after retry: 9822:treehouse
+archived copies of the first note:        1
+2026-12-25T054944Z.md
+INDEX.md
+--- what the real agy worker wrote
+code=NONE
+code=CODEWORD-GOOD1
+code=CODEWORD-RETRY
+DONE

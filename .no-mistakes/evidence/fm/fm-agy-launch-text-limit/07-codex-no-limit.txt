@@ -1,0 +1,16 @@
+Real codex, same over-191000 brief agy refuses
+relaunched t5 harness=codex from=codex model=default effort=low backend=tmux endpoint=firstmate:fm-t5 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/1/demo
+codex relaunch rc=0
+codex launch text:   191839 bytes (agy's limit is 191000)
+• Working (9s • esc to interrupt)
+                                         ⚠ weekly limit: only 3% left · /status
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3 Astra low · /Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-
+  trees/demo/1/demo · Follow crewmate role contract
+  ← for agents · ? for shortcuts                      ⚠ 6 warnings · f2 to view
+--- what the workers wrote (agy, then codex)
+code=CODEWORD-TAILT5
+code=CODEWORD-TAILT5
+DONE

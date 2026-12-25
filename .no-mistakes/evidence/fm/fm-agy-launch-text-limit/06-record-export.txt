@@ -1,0 +1,13 @@
+$ bin/fm-record-export.sh sync
+rc=0
+data/t1/brief-notes/2026-12-25T055034Z.md
+data/t1/brief-notes/2026-12-25T055200Z.md
+data/t1/brief-notes/INDEX.md
+data/t1/brief.md
+byte-identical: data/t1/brief.md
+byte-identical: data/t1/brief-notes/2026-12-25T055034Z.md
+byte-identical: data/t1/brief-notes/2026-12-25T055200Z.md
+byte-identical: data/t1/brief-notes/INDEX.md
+data/t1/brief.md:CODEWORD-N3
+data/t1/brief-notes/2026-12-25T055034Z.md:CODEWORD-N1
+data/t1/brief-notes/2026-12-25T055200Z.md:CODEWORD-N2

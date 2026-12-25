@@ -1,0 +1,61 @@
+Real agy 1.6.4 (gemini-4-carbon-low) in a disposable tmux lab home; each worker writes the code word it found in its launch prompt.
+relaunched t1 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t1 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/2/demo
+relaunch 1 rc=0
+relaunched t1 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t1 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/2/demo
+relaunch 2 rc=0
+relaunched t1 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t1 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/2/demo
+relaunch 3 rc=0
+
+--- brief.md, first 34 lines
+<!-- fm-progress-note:start -->
+## Progress note (2026-12-25T05:54:19Z)
+
+This task was relaunched. Continue from here; the local copy and every
+uncommitted change are exactly as the previous worker left them.
+
+First, check your instruction inbox: list it with
+`find '/Volumes/Scratch/tmp/fm-lab.OOFQ05/state/t1.inbox' -maxdepth 1 -name '*.msg' 2>/dev/null | sort -V`, act on
+each message in numeric order, then mv each handled file into
+'/Volumes/Scratch/tmp/fm-lab.OOFQ05/state/t1.inbox/handled/'. A steer sent before the relaunch survives there.
+
+Handover 3. CODEWORD-N3
+<!-- fm-progress-note:end -->
+
+<!-- fm-older-notes:start -->
+Older progress notes (newest first): `/Volumes/Scratch/tmp/fm-lab.OOFQ05/data/t1/brief-notes/INDEX.md`
+They are history from earlier relaunches; open one only for a named fact.
+<!-- fm-older-notes:end -->
+
+You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
+
+# Task
+## Captain's intent
+Lab delivery check. Look ONLY at the text of the launch prompt you received. Find the code word of the form CODEWORD-<letters or digits> that stands in the newest progress note. Append one line to /Volumes/Scratch/tmp/fm-lab.OOFQ05/out/t1.log in the form code=<that code word>, or code=NONE when your prompt holds no progress note.
+
+## Firstmate spec
+This is a lab check, not a code change. Do not create a branch, do not commit, do not read or search any file, do not check the inbox. Run exactly one shell command: the echo that appends the line. Then reply LAB-CHECK-DONE and end the turn.
+
+# Herdr lifecycle declaration - NOT ENABLED
+**HARD SAFETY GATE:** this scaffold cannot inspect the task text filled in above.
+If the task will start, stop, delete, restart, profile, or otherwise drive Herdr lifecycle behavior, stop and regenerate the brief with `--herdr-lab` before dispatch.
+Do not add Herdr lifecycle commands to this unguarded brief by hand.
+
+# Setup
+--- INDEX.md
+# Older progress notes
+
+History from earlier relaunches, newest first.
+Open one only for a named fact.
+
+- 2026-12-25T05:52:00Z: `/Volumes/Scratch/tmp/fm-lab.OOFQ05/data/t1/brief-notes/2026-12-25T055200Z.md`
+- 2026-12-25T05:50:34Z: `/Volumes/Scratch/tmp/fm-lab.OOFQ05/data/t1/brief-notes/2026-12-25T055034Z.md`
+--- 2026-12-25T055034Z.md: Handover 1. CODEWORD-N1
+--- 2026-12-25T055200Z.md: Handover 2. CODEWORD-N2
+--- notes inline: 1
+brief below the notes == original brief, byte for byte
+--- what the real agy worker wrote after each launch
+code=NONE
+code=CODEWORD-N1
+code=CODEWORD-N2
+code=CODEWORD-N3
+DONE

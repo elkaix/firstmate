@@ -1,0 +1,21 @@
+Real agy 1.6.4 (gemini-4-carbon-low) in a disposable tmux lab home; each worker writes the code word it found in its launch prompt.
+relaunch 1 rc=0
+warning: /Volumes/Scratch/tmp/fm-lab.OOFQ05/data/t8/brief.md has unrecognized note structure; older notes were not archived
+relaunch 2 rc=0
+relaunch 3 rc=0
+old brief bytes all still present, unchanged (11216 bytes)
+<!-- fm-progress-note:start -->
+## Progress note (2026-12-25T05:55:36Z)
+
+newest note line: 12:Handover 3. CODEWORD-U3
+2026-12-25T055241Z.md
+2026-12-25T055429Z.md
+INDEX.md
+Handover 1. CODEWORD-U1
+Handover 2. CODEWORD-U2
+--- what the real agy worker wrote
+code=NONE
+code=CODEWORD-U1
+code=CODEWORD-U2
+code=CODEWORD-U3
+DONE

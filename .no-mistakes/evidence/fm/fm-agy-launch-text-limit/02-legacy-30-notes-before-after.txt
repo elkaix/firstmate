@@ -1,0 +1,40 @@
+Real agy 1.6.4 (gemini-4-carbon-low) in a disposable tmux lab home; each worker writes the code word it found in its launch prompt.
+===== BASE ed7ea46a
+code under test: /Volumes/Scratch/tmp/fm-lab.OOFQ05/base/bin/fm-control.sh
+brief before relaunch:   225496 bytes, 30 appended notes
+relaunched t7 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t7 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/6/demo
+relaunch rc=0
+launch text:   227562 bytes; newest note at byte 227546:CODEWORD-NEWEST
+inline notes: 31; archived: 0
+--- what the real agy worker wrote (launch 1, relaunch)
+code=NONE
+code=CODEWORD-OLD26
+DONE
+
+===== THIS CHANGE 8ec0b4e0
+code under test: target
+brief before relaunch:   225496 bytes, 30 appended notes
+relaunched t2 harness=agy from=agy model=gemini-4-carbon-low effort=low backend=tmux endpoint=firstmate:fm-t2 worktree=/Volumes/Scratch/tmp/fm-lab.OOFQ05/projects/.treehouse-trees/demo/3/demo
+relaunch rc=0
+launch text:    13515 bytes; newest note at byte 2117:CODEWORD-NEWEST
+inline notes: 1; archived: 30
+# Older progress notes
+
+History from earlier relaunches, newest first.
+Open one only for a named fact.
+
+- 2026-12-01T00:00:30Z: `/Volumes/Scratch/tmp/fm-lab.OOFQ05/data/t2/brief-notes/2026-12-01T000030Z.md`
+- 2026-12-01T00:00:29Z: `/Volumes/Scratch/tmp/fm-lab.OOFQ05/data/t2/brief-notes/2026-12-01T000029Z.md`
+- 2026-12-01T00:00:28Z: `/Volumes/Scratch/tmp/fm-lab.OOFQ05/data/t2/brief-notes/2026-12-01T000028Z.md`
+- 2026-12-01T00:00:27Z: `/Volumes/Scratch/tmp/fm-lab.OOFQ05/data/t2/brief-notes/2026-12-01T000027Z.md`
+head + 30 archived notes == old brief, byte for byte
+--- what the real agy worker wrote (launch 1, relaunch)
+code=NONE
+code=CODEWORD-NEWEST
+DONE
+
+===== agy's own stored user message (transcript_full.jsonl), t7=base, t2=this change
+t2 stored user message bytes: 13079 truncated: no | NEWEST present: False | TAILT5 present: False | conversation b86c399b
+t2 stored user message bytes: 13928 truncated: no | NEWEST present: True | TAILT5 present: False | conversation 89bbf4c0
+t7 stored user message bytes: 13079 truncated: no | NEWEST present: False | TAILT5 present: False | conversation 4f970914
+t7 stored user message bytes: 192159 truncated: ['<truncated 35975 bytes>'] | NEWEST present: False | TAILT5 present: False | conversation f32ee29d
